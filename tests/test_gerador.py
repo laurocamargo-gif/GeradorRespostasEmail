@@ -379,3 +379,62 @@ def test_link_404_explica(servidor_video):
     from gerador import download
     with pytest.raises(download.ErroDownload, match="404"):
         download.informacoes(f"{servidor_video}/nao-existe.html")
+
+
+# ---------------------------------------------------------------- Outlook / área de transferência
+def test_eml_no_padrao_do_outlook(tmp_path):
+    """Linhas em CRLF e corpo em base64: sem isso o Outlook mostra "=" no meio das palavras e
+    não acha as imagens (cid partido pelo quoted-printable)."""
+    em = carregar("email_final.json")
+    arqs = mensagem.gerar(em, FIX / "telas", tmp_path / "fig", FMT, tmp_path / "saida")
+    bruto = arqs["eml"].read_bytes()
+    assert b"\r\n" in bruto and bruto.count(b"\n") == bruto.count(b"\r\n")      # só CRLF
+    assert b"quoted-printable" not in bruto.lower()
+    msg = email.message_from_bytes(bruto, policy=policy.default)
+    corpo = msg.get_body(("html",)).get_content()
+    assert "preenchimento do Valor Frete" in corpo and "=\r\n" not in corpo and "=\n" not in corpo
+    ids = {p["Content-ID"].strip("<>") for p in msg.walk() if p.get_content_type() == "image/png"}
+    assert ids and all(f"cid:{i}" in corpo for i in ids)
+    assert all(p.get_filename() is None for p in msg.walk() if p.get_content_type() == "image/png")
+
+
+def test_cf_html_posicoes_corretas():
+    from gerador.area_transferencia import montar_cf_html
+    frag = '<p>Olá, <b>Expedição</b></p><img src="data:image/png;base64,AAAA">'
+    dados = montar_cf_html(frag)
+    cab = dict(l.split(":", 1) for l in dados.split(b"\r\n<html>")[0].decode("ascii").split("\r\n") if ":" in l)
+    ini_h, fim_h = int(cab["StartHTML"]), int(cab["EndHTML"])
+    ini_f, fim_f = int(cab["StartFragment"]), int(cab["EndFragment"])
+    assert dados[ini_h:].startswith(b"<html>") and fim_h == len(dados) and dados[:fim_h].endswith(b"</html>")
+    assert dados[ini_f:fim_f].decode("utf-8") == frag
+    assert dados[ini_f - len(b"<!--StartFragment-->"):ini_f] == b"<!--StartFragment-->"
+
+
+@pytest.mark.skipif(not __import__("sys").platform == "win32", reason="só no Windows")
+def test_area_transferencia_windows_grava_html_e_texto():
+    import ctypes
+    from ctypes import wintypes
+    from gerador import area_transferencia
+    html = '<p>Olá, <b>Maria</b></p><img src="data:image/png;base64,iVBORw0KGgo=">'
+    try:
+        area_transferencia.copiar(html, "Olá, Maria")
+    except OSError as e:
+        pytest.skip(f"sem área de transferência nesta máquina: {e}")
+    u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    u.GetClipboardData.restype = wintypes.HANDLE
+    u.GetClipboardData.argtypes = [wintypes.UINT]
+    k.GlobalLock.restype = ctypes.c_void_p
+    k.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    k.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    fmt_html = u.RegisterClipboardFormatW("HTML Format")
+    assert u.IsClipboardFormatAvailable(fmt_html) and u.IsClipboardFormatAvailable(13)
+    assert u.OpenClipboard(None)
+    try:
+        h = u.GetClipboardData(fmt_html)
+        lido = ctypes.string_at(k.GlobalLock(h)); k.GlobalUnlock(h)
+        h = u.GetClipboardData(13)
+        texto = ctypes.wstring_at(k.GlobalLock(h)); k.GlobalUnlock(h)
+    finally:
+        u.CloseClipboard()
+    assert html.encode("utf-8") in lido and b"StartFragment:" in lido
+    assert texto == "Olá, Maria"

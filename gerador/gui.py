@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QButtonGroup, QSpinBox, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from . import __version__, download, marca, mensagem, tema, video
+from . import __version__, area_transferencia, download, marca, mensagem, tema, video
 from .config import Config
 from .ia import ErroIA, criar_provedor
 from .ia.claude_local import ClaudeNaoEncontrado
@@ -874,10 +874,17 @@ class PaginaResultado(Pagina):
         if not self.projeto:
             return
         self._assunto()
-        md = QMimeData()
-        md.setHtml(mensagem.html_para_copiar(self.email, self.fmt, self.projeto.pasta / "figuras"))
-        md.setText(mensagem.gerar_texto(self.email, self.fmt))
-        QGuiApplication.clipboard().setMimeData(md)
+        html = mensagem.html_para_copiar(self.email, self.fmt, self.projeto.pasta / "figuras")
+        texto = mensagem.gerar_texto(self.email, self.fmt)
+        if area_transferencia.disponivel():
+            try:
+                area_transferencia.copiar(html, texto)
+            except OSError as e:
+                QMessageBox.warning(self, "Copiar", f"Não foi possível copiar: {e}")
+                return
+        else:
+            md = QMimeData(); md.setHtml(html); md.setText(texto)
+            QGuiApplication.clipboard().setMimeData(md)
         self.aviso.emit("E-mail copiado com as imagens — cole no corpo da mensagem")
 
     def _copiar_texto(self):

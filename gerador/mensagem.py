@@ -19,6 +19,7 @@ import base64
 import html
 import re
 from dataclasses import dataclass
+from email import policy as email_policy
 from email.message import EmailMessage
 from email.utils import make_msgid
 from pathlib import Path
@@ -235,14 +236,21 @@ def gerar_texto(email: dict, fmt: Formato) -> str:
 
 
 # ---------------------------------------------------------------- .eml e arquivos
+_POLITICA_EML = email_policy.default.clone(linesep="\r\n")
+
+
 def gerar_eml(email: dict, fmt: Formato, figuras: dict[int, Path], destino: Path, para: str = "") -> Path:
-    """Mensagem MIME completa. X-Unsent faz o Outlook abri-la como e-mail novo, pronto para enviar."""
-    msg = EmailMessage()
+    """Mensagem MIME completa. X-Unsent faz o Outlook abri-la como e-mail novo, pronto para enviar.
+
+    Gravada no padrão da internet/Windows (linhas terminadas em CRLF) e com texto e HTML em base64:
+    com quoted-printable e quebras só em LF o Outlook não junta as linhas partidas, deixa "=" no meio
+    das palavras e não encontra as imagens (o cid: fica partido)."""
+    msg = EmailMessage(policy=_POLITICA_EML)
     msg["Subject"] = email.get("assunto", "")
     if para:
         msg["To"] = para
     msg["X-Unsent"] = "1"
-    msg.set_content(gerar_texto(email, fmt))
+    msg.set_content(gerar_texto(email, fmt), cte="base64")
     usados: dict[str, tuple[str, Path]] = {}
 
     def src(chave: str, arq: Path) -> str:
@@ -251,14 +259,13 @@ def gerar_eml(email: dict, fmt: Formato, figuras: dict[int, Path], destino: Path
         return "cid:" + cid[1:-1]
 
     corpo = gerar_html(email, fmt, figuras, src)
-    msg.add_alternative(documento_html(corpo, email.get("assunto", "")), subtype="html")
+    msg.add_alternative(documento_html(corpo, email.get("assunto", "")), subtype="html", cte="base64")
     parte_html = msg.get_payload()[1]
     for chave, (cid, arq) in usados.items():
         sub = (arq.suffix.lower().lstrip(".") or "png").replace("jpg", "jpeg")
-        parte_html.add_related(arq.read_bytes(), "image", sub, cid=cid,
-                               filename=arq.name, disposition="inline")
+        parte_html.add_related(arq.read_bytes(), "image", sub, cid=cid, disposition="inline")
     destino.parent.mkdir(parents=True, exist_ok=True)
-    destino.write_bytes(bytes(msg))
+    destino.write_bytes(msg.as_bytes(policy=_POLITICA_EML))
     return destino
 
 
