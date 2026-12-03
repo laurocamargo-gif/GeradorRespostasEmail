@@ -6,15 +6,14 @@ Saídas (pasta saida/ do projeto):
 - email.html  prévia no navegador, com as figuras em ../figuras;
 - email.txt  versão em texto puro, para sistemas que não aceitam formatação.
 
-Para a área de transferência ("Copiar e-mail") o e-mail vai em três formatos ao mesmo tempo, e cada
-programa usa o que entende melhor:
-- HTML com as imagens dentro do próprio HTML (data URI): novo Outlook, Outlook na web, Gmail, sistemas
-  de chamados no navegador. Imagens em arquivo local (file:///) são bloqueadas por esses programas;
-- RTF com as imagens embutidas: Outlook clássico e Word;
-- texto puro.
+"Copiar e-mail" põe na área de transferência o HTML com as imagens dentro dele (data URI) e o texto puro.
+É o que o novo Outlook (e Outlook na web, Gmail, sistemas de chamados) aceita: imagens em arquivo local
+(file:///) são bloqueadas por eles.
 
-O HTML não fixa largura nem margens: o corpo ocupa a largura da janela de e-mail, como uma mensagem
-escrita no próprio Outlook. Usa tabelas e estilos em linha, que o Outlook (motor do Word) entende.
+Estrutura pensada para o editor do novo Outlook (roosterjs): sem largura fixa, passos em parágrafos e
+imagens soltas (fora de tabelas), com estilos em linha. Ao colar, o editor limita cada imagem à largura da
+área de escrita, então ela encolhe junto numa resposta no painel de leitura. As únicas tabelas são os
+quadros de texto ("Caminho no sistema" e "Importante"), que se ajustam sozinhos.
 """
 import base64
 import html
@@ -174,33 +173,22 @@ def gerar_html(email: dict, fmt: Formato, figuras: dict[int, Path], src: Src) ->
             f'padding:7px 12px;{F}"><span style="color:#666666">Caminho no sistema:</span> '
             f'<b>{html.escape(email["caminho"])}</b></td></tr></table>')
 
+    # Passos em parágrafos simples, com a imagem solta (fora de tabela): o editor do novo Outlook
+    # limita a imagem à largura da área de escrita, e ela encolhe junto numa resposta mais estreita.
     n_fig = 0
-    linhas = []
     for i, passo in enumerate(email.get("passos", []), 1):
-        celula = f'<p style="margin:0 0 8px 0">{_e(passo["texto"])}</p>'
         arq = figuras.get(i - 1)
+        partes.append(f'<p style="margin:0 0 {6 if arq else 12}px 0"><b style="color:{VERMELHO}">{i}.</b>'
+                      f'&nbsp; {_e(passo["texto"])}</p>')
         if arq:
             n_fig += 1
             lw, lh = fmt.tamanho_figura(arq)
             legenda = html.escape((passo.get("figura") or {}).get("legenda") or "")
-            celula += (f'<img src="{html.escape(src(f"fig{n_fig}", arq))}" width="{lw}" height="{lh}" '
-                       f'alt="{legenda}" style="display:block;width:{lw}px;height:{lh}px;'
-                       f'border:1px solid #DDDDDD">')
-            if legenda:
-                celula += (f'<p style="margin:4px 0 0 0;font-size:{max(fmt.tamanho - 2, 8)}pt;color:#888888">'
-                           f'Figura {n_fig}: {legenda}</p>')
-        linhas.append(
-            '<tr>'
-            f'<td width="30" valign="top" style="padding:0 8px 16px 0">'
-            f'<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-            f'<td width="24" height="24" align="center" valign="middle" bgcolor="{VERMELHO}" '
-            f'style="background:{VERMELHO};color:#FFFFFF;font-weight:bold;font-size:{max(fmt.tamanho - 1, 8)}pt;'
-            f'border-radius:12px;font-family:{fmt.css_fonte}">{i}</td></tr></table></td>'
-            f'<td valign="top" style="padding:2px 0 16px 0;{F}">{celula}</td>'
-            '</tr>')
-    if linhas:
-        partes.append('<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
-                      f'style="border-collapse:collapse;margin:2px 0">{"".join(linhas)}</table>')
+            partes.append(f'<p style="margin:0 0 4px 0"><img src="{html.escape(src(f"fig{n_fig}", arq))}" '
+                          f'width="{lw}" height="{lh}" alt="{legenda}" '
+                          f'style="width:{lw}px;max-width:100%;height:auto;border:1px solid #DDDDDD"></p>')
+            partes.append(f'<p style="margin:0 0 16px 0;font-size:{max(fmt.tamanho - 2, 8)}pt;color:#888888">'
+                          f'Figura {n_fig}{": " + legenda if legenda else ""}</p>')
 
     obs = [o for o in email.get("observacoes", []) if o.strip()]
     if obs:
@@ -244,108 +232,6 @@ def gerar_texto(email: dict, fmt: Formato) -> str:
     l.append("Atenciosamente,")
     l += [x.strip() for x in (fmt.assinatura or "").splitlines() if x.strip()]
     return "\n".join(l).strip() + "\n"
-
-
-# ---------------------------------------------------------------- RTF (Outlook clássico / Word)
-_CORES_RTF = ["333333", marca.VERMELHO, "666666", "FBF3F2", "F5F5F5", "888888", "FFFFFF"]
-_C = {"texto": 1, "vermelho": 2, "cinza": 3, "rosa": 4, "fundo": 5, "legenda": 6}
-
-
-def _rtf_esc(txt: str) -> str:
-    out = []
-    for ch in txt or "":
-        o = ord(ch)
-        if ch in "\\{}":
-            out.append("\\" + ch)
-        elif ch == "\n":
-            out.append("\\line ")
-        elif ch == "\t":
-            out.append("\\tab ")
-        elif o < 128:
-            out.append(ch)
-        elif o <= 0xFFFF:
-            out.append(f"\\u{o if o < 32768 else o - 65536}?")
-        else:                                   # fora do plano básico: par substituto
-            o -= 0x10000
-            for u in (0xD800 + (o >> 10), 0xDC00 + (o & 0x3FF)):
-                out.append(f"\\u{u - 65536}?")
-    return "".join(out)
-
-
-def _rtf_rico(txt: str) -> str:
-    """Como _e, para RTF: "termos" em negrito."""
-    partes, pos = [], 0
-    for m in _TERMO.finditer(txt or ""):
-        partes.append(_rtf_esc(txt[pos:m.start()]))
-        partes.append("{\\b " + _rtf_esc(m.group(1) or m.group(2)) + "}")
-        pos = m.end()
-    partes.append(_rtf_esc((txt or "")[pos:]))
-    return "".join(partes)
-
-
-def _rtf_imagem(arq: Path, largura: int, altura: int) -> str:
-    """Imagem PNG embutida. Tamanho exibido em twips (1 px = 15 twips a 96 dpi)."""
-    dados = arq.read_bytes()
-    with Image.open(arq) as im:
-        w, h = im.size
-        if im.format != "PNG":
-            import io
-            b = io.BytesIO(); im.save(b, "PNG"); dados = b.getvalue()
-    hexa = dados.hex()
-    linhas = "\n".join(hexa[i:i + 128] for i in range(0, len(hexa), 128))
-    return (f"{{\\pict\\pngblip\\picw{w}\\pich{h}\\picwgoal{largura * 15}\\pichgoal{altura * 15}\n"
-            f"{linhas}}}")
-
-
-def gerar_rtf(email: dict, fmt: Formato, figuras: dict[int, Path]) -> str:
-    fs = fmt.tamanho * 2
-    cores = "".join(f"\\red{int(c[0:2], 16)}\\green{int(c[2:4], 16)}\\blue{int(c[4:6], 16)};" for c in _CORES_RTF)
-    base = f"\\pard\\plain\\f0\\fs{fs}\\cf{_C['texto']}"
-    caixa = lambda cor: (f"\\brdrl\\brdrs\\brdrw30\\brsp100\\brdrcf{_C['vermelho']}"
-                         f"\\cbpat{_C[cor]}\\cfpat{_C[cor]}\\shading10000")
-    r = ["{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1",
-         f"{{\\fonttbl{{\\f0\\fswiss\\fcharset0 {_rtf_esc(fmt.fonte)};}}{{\\f1\\fswiss\\fcharset0 Calibri;}}}}",
-         f"{{\\colortbl;{cores}}}", "\\viewkind4"]
-    par = lambda txt, extra="\\sa240": r.append(f"{base}{extra} {txt}\\par")
-    par(_rtf_rico(email.get("saudacao", "")))
-    if email.get("introducao"):
-        par(_rtf_rico(email["introducao"]))
-    if email.get("caminho"):
-        par(f"{{\\cf{_C['cinza']} Caminho no sistema:}} {{\\b {_rtf_esc(email['caminho'])}}}",
-            f"\\sa240\\li160{caixa('fundo')}")
-    n_fig = 0
-    for i, passo in enumerate(email.get("passos", []), 1):
-        arq = figuras.get(i - 1)
-        par(f"{{\\b\\cf{_C['vermelho']} {i}.}}\\tab {_rtf_rico(passo['texto'])}",
-            f"\\fi-400\\li400\\tx400\\sa{120 if arq else 200}")
-        if arq:
-            n_fig += 1
-            lw, lh = fmt.tamanho_figura(arq)
-            r.append(f"{base}\\li400\\sa60 {_rtf_imagem(arq, lw, lh)}\\par")
-            leg = (passo.get("figura") or {}).get("legenda")
-            if leg:
-                r.append(f"{base}\\li400\\sa240\\fs{max(fs - 4, 16)}\\cf{_C['legenda']} "
-                         f"Figura {n_fig}: {_rtf_esc(leg)}\\par")
-    obs = [o for o in email.get("observacoes", []) if o.strip()]
-    if obs:
-        r.append(f"{base}\\sb120\\sa60\\li160{caixa('rosa')} {{\\b\\cf{_C['vermelho']} Importante}}\\par")
-        for k, o in enumerate(obs):
-            ult = k == len(obs) - 1
-            r.append(f"{base}\\fi-240\\li400\\tx400\\sa{240 if ult else 60}{caixa('rosa')} "
-                     f"\\u8226?\\tab {_rtf_rico(o)}\\par")
-    if email.get("encerramento"):
-        par(_rtf_rico(email["encerramento"]))
-    par("Atenciosamente,", "\\sa80")
-    linhas = [l.strip() for l in (fmt.assinatura or "").splitlines() if l.strip()]
-    if linhas:
-        txt = "{\\b " + _rtf_esc(linhas[0]) + "}" + "".join(
-            f"\\line {{\\cf{_C['cinza']} {_rtf_esc(l)}}}" for l in linhas[1:])
-        par(txt, "\\sa120")
-    tam = fmt.tamanho_assinatura()
-    if tam:
-        r.append(f"{base}\\sa0 {_rtf_imagem(fmt.assinatura_imagem, *tam)}\\par")
-    r.append("}")
-    return "\n".join(r)
 
 
 # ---------------------------------------------------------------- .eml e arquivos
@@ -413,6 +299,3 @@ def html_para_copiar(email: dict, fmt: Formato, pasta_figuras: Path) -> str:
     """HTML com as imagens embutidas (data URI): funciona ao colar em programas baseados em navegador."""
     return gerar_html(email, fmt, figuras_existentes(email, pasta_figuras), _data_uri)
 
-
-def rtf_para_copiar(email: dict, fmt: Formato, pasta_figuras: Path) -> str:
-    return gerar_rtf(email, fmt, figuras_existentes(email, pasta_figuras))

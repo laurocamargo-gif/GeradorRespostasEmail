@@ -786,16 +786,12 @@ class PaginaResultado(Pagina):
         cv.addWidget(self.previa, 1)
         h = QHBoxLayout(); h.setSpacing(8)
         b = botao("Copiar e-mail", "copiar", "primario", 15); b.setToolTip("Copia o e-mail formatado, com as imagens. "
-                                                                         "Cole direto no Outlook, Gmail ou sistema de chamados.")
+                                                                         "Cole na mensagem do Outlook (Ctrl+V).")
         b.clicked.connect(self._copiar); h.addWidget(b)
         b = botao("Abrir como novo e-mail", "email", tam=15)
         b.setToolTip("Abre a mensagem pronta no seu programa de e-mail (Outlook): é só conferir e enviar.")
         b.clicked.connect(self.abrir_eml); h.addWidget(b)
-        mais = botao("Outras cópias", None, "fantasma")
-        menu = QMenu(mais)
-        menu.addAction("Copiar para Outlook clássico / Word (RTF)", self._copiar_rtf)
-        menu.addAction("Copiar só o texto", self._copiar_texto)
-        mais.setMenu(menu); h.addWidget(mais)
+        b = botao("Copiar só texto", None, "fantasma"); b.clicked.connect(self._copiar_texto); h.addWidget(b)
         h.addStretch()
         b = botao("Abrir pasta", "pasta", "fantasma"); b.clicked.connect(self.abrir_pasta); h.addWidget(b)
         cv.addLayout(h)
@@ -878,30 +874,11 @@ class PaginaResultado(Pagina):
         if not self.projeto:
             return
         self._assunto()
-        figs = self.projeto.pasta / "figuras"
-        # Vários formatos de uma vez: cada programa cola o que entende melhor (ver gerador/mensagem.py).
         md = QMimeData()
-        md.setHtml(mensagem.html_para_copiar(self.email, self.fmt, figs))
-        self._por_rtf(md, mensagem.rtf_para_copiar(self.email, self.fmt, figs))
+        md.setHtml(mensagem.html_para_copiar(self.email, self.fmt, self.projeto.pasta / "figuras"))
         md.setText(mensagem.gerar_texto(self.email, self.fmt))
         QGuiApplication.clipboard().setMimeData(md)
         self.aviso.emit("E-mail copiado com as imagens — cole no corpo da mensagem")
-
-    def _copiar_rtf(self):
-        """Só RTF + texto: para o caso de o Outlook clássico/Word não trazer as imagens do HTML."""
-        if not self.projeto:
-            return
-        md = QMimeData()
-        self._por_rtf(md, mensagem.rtf_para_copiar(self.email, self.fmt, self.projeto.pasta / "figuras"))
-        md.setText(mensagem.gerar_texto(self.email, self.fmt))
-        QGuiApplication.clipboard().setMimeData(md)
-        self.aviso.emit("E-mail copiado (RTF) — cole no Outlook clássico ou no Word")
-
-    @staticmethod
-    def _por_rtf(md: QMimeData, rtf: str):
-        dados = rtf.encode("ascii", errors="replace")       # o RTF gerado já é 100% ASCII
-        md.setData('application/x-qt-windows-mime;value="Rich Text Format"', dados)
-        md.setData("text/rtf", dados)
 
     def _copiar_texto(self):
         QGuiApplication.clipboard().setText(mensagem.gerar_texto(self.email, self.fmt))

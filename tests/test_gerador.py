@@ -111,7 +111,7 @@ def test_email_html_texto_e_eml(tmp_path):
     assert "Olá, Maria," in prev and "<b>Valor Frete</b>" in prev        # "termos" viram negrito
     assert "../figuras/passo_01.png" in prev and "Figura 4:" in prev and "Figura 5" not in prev
     assert "Lauro Camargo" in prev and "Atenciosamente," in prev and "Importante" in prev
-    assert "max-width" not in prev and "padding:24px" not in prev    # largura = a da janela do Outlook
+    assert "max-width:640px" not in prev and "padding:24px" not in prev    # largura = a da janela do Outlook
     assert "'Aptos', Calibri" in prev
 
     txt = arqs["texto"].read_text(encoding="utf-8")
@@ -154,11 +154,11 @@ def test_copia_leva_as_imagens_embutidas(tmp_path, img_assinatura):
     n = sum(1 for p in em["passos"] if p["figura"])
     html = mensagem.html_para_copiar(em, fmt, tmp_path / "figuras")
     assert html.count('src="data:image/png;base64,') == n + 1 and "file:" not in html
-    rtf = mensagem.rtf_para_copiar(em, fmt, tmp_path / "figuras")
-    assert rtf.startswith("{\\rtf1") and rtf.count("\\pngblip") == n + 1
-    assert rtf.isascii() and "Expedi\\u231?\\u227?o" in rtf and "{\\b Valor Frete}" in rtf
-    assert "\\picwgoal9000" in rtf                       # assinatura 900 px limitada a 600 px
-    assert rtf.count("{") == rtf.count("}")
+    # imagens fora de tabelas e encolhíveis: o editor do novo Outlook as ajusta à área de escrita
+    import re
+    sem_quadros = re.sub(r"<table.*?</table>", "", html, flags=re.S)
+    assert sem_quadros.count("<img") == n + 1 and "max-width:100%;height:auto" in html
+    assert "<td" not in re.sub(r"<table.*?(Caminho no sistema|Importante).*?</table>", "", html, flags=re.S)
     previa = mensagem.html_para_previa(em, fmt, tmp_path / "figuras")
     assert previa.count("file:///") == n + 1
 

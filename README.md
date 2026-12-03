@@ -20,10 +20,9 @@ motor (transcrição local, captura de telas, Claude Code), mas a saída é um e
 2. O programa transcreve, captura as telas e o Claude escreve o e-mail (1 a 4 minutos).
    Se algo essencial não ficou claro no vídeo, ele pergunta antes de finalizar (com sugestão de resposta).
 3. Na tela do e-mail pronto:
-   - **Copiar e-mail** – copia formatado, com as imagens embutidas. Cole no Outlook (novo ou clássico),
-     Outlook na web, Gmail ou sistema de chamados. Vão juntos HTML com as imagens dentro dele, RTF com
-     as imagens (Outlook clássico/Word) e texto, e cada programa usa o formato que entende melhor.
-     Se o Outlook clássico colar sem imagens, use **Outras cópias › Copiar para Outlook clássico / Word (RTF)**;
+   - **Copiar e-mail** – copia formatado, com as imagens embutidas no próprio conteúdo. Cole (Ctrl+V) na
+     mensagem do **novo Outlook** (também funciona no Outlook na web, Gmail e sistemas de chamados).
+     As telas se ajustam à largura da área de escrita, inclusive numa resposta no painel de leitura;
    - **Abrir como novo e-mail** – abre o `.eml` no Outlook como mensagem nova (assunto, corpo e imagens),
      é só conferir o destinatário e enviar;
    - **Copiar só texto** – versão sem formatação;
@@ -37,7 +36,7 @@ Na primeira vez, abra **Configurações** e defina:
 - **Fonte:** padrão Aptos 11 pt, a do Outlook atual (use Calibri se o seu Outlook for mais antigo);
 - **Largura máxima das telas:** padrão 800 px.
 
-O e-mail não fixa largura nem margens: ocupa a largura da janela, como uma mensagem escrita no próprio
+O e-mail é feito para o editor do novo Outlook: passos em parágrafos, imagens fora de tabelas e sem largura fixa nem margens: ocupa a largura da janela, como uma mensagem escrita no próprio
 Outlook. As telas mantêm a **resolução original** do vídeo (PNG, sem perdas). A largura máxima define só
 o tamanho em que elas aparecem, e o texto continua nítido ao ampliar ou em monitores de alta resolução.
 Telas acima de 2560 px são reduzidas e vídeos por link são baixados em até 1440p, para o programa
