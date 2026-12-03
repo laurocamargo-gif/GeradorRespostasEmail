@@ -1,0 +1,47 @@
+[
+  {
+    "inicio": 1.0,
+    "fim": 7.1,
+    "texto": "Então, referente a sua justação do cliente, ele pede dentro do modo de expedição para"
+  },
+  {
+    "inicio": 7.1,
+    "fim": 10.2,
+    "texto": "a gente obrigar o preenchimento de um campo."
+  },
+  {
+    "inicio": 10.2,
+    "fim": 18.2,
+    "texto": "Então aqui, expedição, controle de entregas, vamos entrar aqui em movimentos, com maneira"
+  },
+  {
+    "inicio": 18.2,
+    "fim": 24.6,
+    "texto": "de entrega."
+  },
+  {
+    "inicio": 24.6,
+    "fim": 32.9,
+    "texto": "Ao incluir um novo romaneio, ele pede para que esse campo seja obrigatório, ou seja,"
+  },
+  {
+    "inicio": 32.9,
+    "fim": 38.9,
+    "texto": "ao montar todo o conteúdo do romaneio, caso eu não informe o valor de frete, que é esse"
+  },
+  {
+    "inicio": 38.9,
+    "fim": 44.5,
+    "texto": "campo destacado, ao clicar em OK, o sistema não vai deixar finalizar o romaneio, ele vai"
+  },
+  {
+    "inicio": 44.5,
+    "fim": 51.0,
+    "texto": "exigir que eu, ele vai apontar para o campo valor de frete pedindo o seu preenchimento."
+  },
+  {
+    "inicio": 51.0,
+    "fim": 54.8,
+    "texto": "Após o preenchimento, eu clico em OK e o romaneio salvo normalmente."
+  }
+]

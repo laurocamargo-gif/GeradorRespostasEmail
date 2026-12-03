@@ -1,0 +1,46 @@
+name: Gerar executável Windows
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependências
+        run: pip install -r requirements-dev.txt
+
+      - name: Baixar ffmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Get-ChildItem ffmpeg_tmp -Recurse -Include ffmpeg.exe,ffprobe.exe | Copy-Item -Destination bin
+          "$PWD\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Testes
+        run: python -m pytest -q tests
+
+      - name: Gerar executável
+        run: pyinstaller --noconfirm gerador.spec
+
+      - name: Compactar
+        shell: pwsh
+        run: Compress-Archive -Path dist/GeradorRespostasEmailTID -DestinationPath GeradorRespostasEmailTID-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GeradorRespostasEmailTID-windows
+          path: GeradorRespostasEmailTID-windows.zip
+          retention-days: 30

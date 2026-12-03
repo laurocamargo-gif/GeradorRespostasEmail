@@ -1,0 +1,78 @@
+{
+  "duracao": 55.266667,
+  "nome_video": "23f89919-2026-12-01_19-36-04.mp4",
+  "telas": [
+    {
+      "arquivo": "tela_00000.png",
+      "tempo": 0.0,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00085.png",
+      "tempo": 8.5,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00120.png",
+      "tempo": 12.0,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00150.png",
+      "tempo": 15.0,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00175.png",
+      "tempo": 17.5,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00190.png",
+      "tempo": 19.0,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00235.png",
+      "tempo": 23.5,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00275.png",
+      "tempo": 27.5,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00360.png",
+      "tempo": 36.0,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00445.png",
+      "tempo": 44.5,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00530.png",
+      "tempo": 53.0,
+      "largura": 1920,
+      "altura": 1080
+    },
+    {
+      "arquivo": "tela_00550.png",
+      "tempo": 55.0,
+      "largura": 1920,
+      "altura": 1080
+    }
+  ]
+}
