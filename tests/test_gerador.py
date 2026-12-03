@@ -19,6 +19,15 @@ FIX = Path(__file__).parent / "fixture_email"
 FFMPEG = shutil.which("ffmpeg")
 precisa_ffmpeg = pytest.mark.skipif(not FFMPEG, reason="ffmpeg não instalado")
 ASSINATURA = "Lauro Camargo\nSuporte | TID Software\n(11) 0000-0000"
+FMT = mensagem.Formato(assinatura=ASSINATURA)
+
+
+@pytest.fixture
+def img_assinatura(tmp_path) -> Path:
+    from PIL import Image
+    arq = tmp_path / "assin.png"
+    Image.new("RGBA", (900, 200), (166, 36, 29, 255)).save(arq)
+    return arq
 
 
 def carregar(nome):
@@ -89,17 +98,21 @@ def test_fixture_segue_o_esquema():
 
 def test_email_html_texto_e_eml(tmp_path):
     em = carregar("email_final.json")
-    arqs = mensagem.gerar(em, FIX / "telas", tmp_path / "figuras", ASSINATURA, tmp_path / "saida", "cli@x.com")
-    # figuras: uma por passo com figura, nomeadas pelo passo e no máximo 1200 px
+    arqs = mensagem.gerar(em, FIX / "telas", tmp_path / "figuras", FMT, tmp_path / "saida", "cli@x.com")
+    # figuras: uma por passo com figura, nomeadas pelo passo, na resolução original do recorte
     com_fig = [i for i, p in enumerate(em["passos"]) if p["figura"]]
     assert [f.name for f in arqs["figuras"]] == [f"passo_{i + 1:02d}.png" for i in com_fig]
     from PIL import Image
-    assert all(Image.open(f).width <= mensagem.LARGURA_ARQUIVO for f in arqs["figuras"])
+    for i, f in zip(com_fig, arqs["figuras"]):
+        x1, _, x2, _ = em["passos"][i]["figura"]["recorte"]
+        assert Image.open(f).width >= (x2 - x1)                 # não foi reduzida
 
     prev = arqs["html"].read_text(encoding="utf-8")
     assert "Olá, Maria," in prev and "<b>Valor Frete</b>" in prev        # "termos" viram negrito
     assert "../figuras/passo_01.png" in prev and "Figura 4:" in prev and "Figura 5" not in prev
     assert "Lauro Camargo" in prev and "Atenciosamente," in prev and "Importante" in prev
+    assert "max-width" not in prev and "padding:24px" not in prev    # largura = a da janela do Outlook
+    assert "'Aptos', Calibri" in prev
 
     txt = arqs["texto"].read_text(encoding="utf-8")
     assert txt.startswith(f"Assunto: {em['assunto']}")
@@ -120,7 +133,7 @@ def test_email_sem_assinatura_e_sem_figuras(tmp_path):
     em = carregar("email_final.json")
     for p in em["passos"]:
         p["figura"] = None
-    arqs = mensagem.gerar(em, FIX / "telas", tmp_path / "fig", "", tmp_path / "saida")
+    arqs = mensagem.gerar(em, FIX / "telas", tmp_path / "fig", mensagem.Formato(), tmp_path / "saida")
     assert arqs["figuras"] == []
     msg = email.message_from_bytes(arqs["eml"].read_bytes(), policy=policy.default)
     assert not [p for p in msg.walk() if p.get_content_type().startswith("image/")]
@@ -130,15 +143,44 @@ def test_email_sem_assinatura_e_sem_figuras(tmp_path):
 def test_texto_do_cliente_e_escapado(tmp_path):
     em = carregar("email_final.json")
     em["introducao"] = "Sobre <script>alert(1)</script> & cia"
-    corpo = mensagem.gerar_html(em, "", {}, lambda n, a: "")
+    corpo = mensagem.gerar_html(em, mensagem.Formato(), {}, lambda n, a: "")
     assert "<script>" not in corpo and "&lt;script&gt;" in corpo and "&amp; cia" in corpo
 
 
-def test_html_para_copiar_usa_caminho_absoluto(tmp_path):
+def test_copia_leva_as_imagens_embutidas(tmp_path, img_assinatura):
     em = carregar("email_final.json")
-    mensagem.gerar(em, FIX / "telas", tmp_path / "figuras", ASSINATURA, tmp_path / "saida")
-    html = mensagem.html_para_copiar(em, ASSINATURA, tmp_path / "figuras")
-    assert html.count("file:///") == sum(1 for p in em["passos"] if p["figura"])
+    fmt = mensagem.Formato(assinatura=ASSINATURA, assinatura_imagem=img_assinatura)
+    mensagem.gerar(em, FIX / "telas", tmp_path / "figuras", fmt, tmp_path / "saida")
+    n = sum(1 for p in em["passos"] if p["figura"])
+    html = mensagem.html_para_copiar(em, fmt, tmp_path / "figuras")
+    assert html.count('src="data:image/png;base64,') == n + 1 and "file:" not in html
+    rtf = mensagem.rtf_para_copiar(em, fmt, tmp_path / "figuras")
+    assert rtf.startswith("{\\rtf1") and rtf.count("\\pngblip") == n + 1
+    assert rtf.isascii() and "Expedi\\u231?\\u227?o" in rtf and "{\\b Valor Frete}" in rtf
+    assert "\\picwgoal9000" in rtf                       # assinatura 900 px limitada a 600 px
+    assert rtf.count("{") == rtf.count("}")
+    previa = mensagem.html_para_previa(em, fmt, tmp_path / "figuras")
+    assert previa.count("file:///") == n + 1
+
+
+def test_assinatura_com_imagem_no_eml(tmp_path, img_assinatura):
+    em = carregar("email_final.json")
+    fmt = mensagem.Formato(assinatura="", assinatura_imagem=img_assinatura, assinatura_imagem_largura=300)
+    arqs = mensagem.gerar(em, FIX / "telas", tmp_path / "fig", fmt, tmp_path / "saida")
+    msg = email.message_from_bytes(arqs["eml"].read_bytes(), policy=policy.default)
+    corpo = msg.get_body(("html",)).get_content()
+    assert 'alt="Assinatura"' in corpo and 'width="300" height="67"' in corpo
+    imgs = [p for p in msg.walk() if p.get_content_type() == "image/png"]
+    assert len(imgs) == len(arqs["figuras"]) + 1
+
+
+def test_tamanho_exibido_respeita_largura_maxima(tmp_path):
+    from PIL import Image
+    grande, pequena = tmp_path / "g.png", tmp_path / "p.png"
+    Image.new("RGB", (1600, 900)).save(grande); Image.new("RGB", (500, 300)).save(pequena)
+    fmt = mensagem.Formato(largura_imagem=800)
+    assert fmt.tamanho_figura(grande) == (800, 450)
+    assert fmt.tamanho_figura(pequena) == (500, 300)          # nunca amplia
 
 
 def test_figura_ignora_coordenadas_invalidas(tmp_path):

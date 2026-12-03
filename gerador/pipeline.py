@@ -121,7 +121,8 @@ class Pipeline:
     def gerar_documento(self):
         self.aviso("Montando o e-mail…", None)
         em = self.p.ler_json("ia/email_final.json")
-        arqs = mensagem.gerar(em, self.p.pasta / "telas", self.p.pasta / "figuras", self.cfg.assinatura,
+        arqs = mensagem.gerar(em, self.p.pasta / "telas", self.p.pasta / "figuras",
+                              mensagem.Formato.de_config(self.cfg),
                               self.p.sub("saida"), self.p.dados.get("para", ""))
         self.p.dados["documento"] = str(arqs["eml"].relative_to(self.p.pasta))
         self.p.concluir("documento")

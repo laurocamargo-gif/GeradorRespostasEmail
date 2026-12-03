@@ -29,6 +29,11 @@ class Config:
     tom: str = "cordial"                    # formal | cordial
     incluir_telas: bool = True              # telas destacadas no corpo do e-mail
     max_telas_email: int = 5
+    assinatura_imagem: str = ""             # PNG copiado para a pasta do programa
+    assinatura_imagem_largura: int = 0      # px exibidos; 0 = tamanho natural (até 600)
+    fonte_email: str = "Aptos"              # fonte padrão do Outlook atual
+    tamanho_fonte_email: int = 11           # pt
+    largura_imagem_email: int = 800         # largura máxima exibida das telas (px)
 
     @classmethod
     def carregar(cls) -> "Config":

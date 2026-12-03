@@ -791,7 +791,11 @@ class PaginaResultado(Pagina):
         b = botao("Abrir como novo e-mail", "email", tam=15)
         b.setToolTip("Abre a mensagem pronta no seu programa de e-mail (Outlook): é só conferir e enviar.")
         b.clicked.connect(self.abrir_eml); h.addWidget(b)
-        b = botao("Copiar só texto", None, "fantasma"); b.clicked.connect(self._copiar_texto); h.addWidget(b)
+        mais = botao("Outras cópias", None, "fantasma")
+        menu = QMenu(mais)
+        menu.addAction("Copiar para Outlook clássico / Word (RTF)", self._copiar_rtf)
+        menu.addAction("Copiar só o texto", self._copiar_texto)
+        mais.setMenu(menu); h.addWidget(mais)
         h.addStretch()
         b = botao("Abrir pasta", "pasta", "fantasma"); b.clicked.connect(self.abrir_pasta); h.addWidget(b)
         cv.addLayout(h)
@@ -829,10 +833,10 @@ class PaginaResultado(Pagina):
         self.v.addWidget(c)
         self.projeto = None
         self.email: dict = {}
-        self.assinatura = ""
+        self.fmt = mensagem.Formato()
 
-    def mostrar(self, p: Projeto, assinatura: str):
-        self.projeto, self.assinatura = p, assinatura
+    def mostrar(self, p: Projeto, fmt: "mensagem.Formato"):
+        self.projeto, self.fmt = p, fmt
         self.email = p.ler_json("ia/email_final.json") or {}
         self.titulo.setText(p.nome)
         partes = [f"Cliente: {p.cliente or 'não informado'}"]
@@ -841,8 +845,8 @@ class PaginaResultado(Pagina):
         self.sub.setText("   •   ".join(partes))
         self.para.setText(p.dados.get("para") or "<span style='color:gray'>informe ao enviar</span>")
         self.assunto.setText(self.email.get("assunto", ""))
-        self.sem_assinatura.setVisible(not assinatura.strip())
-        corpo = mensagem.html_para_copiar(self.email, assinatura, p.pasta / "figuras")
+        self.sem_assinatura.setVisible(not fmt.assinatura.strip() and not fmt.assinatura_imagem)
+        corpo = mensagem.html_para_previa(self.email, fmt, p.pasta / "figuras")
         doc = QTextDocument(self.previa)          # documento novo: não reaproveita imagens antigas do cache
         doc.setDocumentMargin(18)
         doc.setHtml(corpo)
@@ -874,14 +878,33 @@ class PaginaResultado(Pagina):
         if not self.projeto:
             return
         self._assunto()
+        figs = self.projeto.pasta / "figuras"
+        # Vários formatos de uma vez: cada programa cola o que entende melhor (ver gerador/mensagem.py).
         md = QMimeData()
-        md.setHtml(mensagem.html_para_copiar(self.email, self.assinatura, self.projeto.pasta / "figuras"))
-        md.setText(mensagem.gerar_texto(self.email, self.assinatura))
+        md.setHtml(mensagem.html_para_copiar(self.email, self.fmt, figs))
+        self._por_rtf(md, mensagem.rtf_para_copiar(self.email, self.fmt, figs))
+        md.setText(mensagem.gerar_texto(self.email, self.fmt))
         QGuiApplication.clipboard().setMimeData(md)
-        self.aviso.emit("E-mail copiado — cole no corpo da mensagem")
+        self.aviso.emit("E-mail copiado com as imagens — cole no corpo da mensagem")
+
+    def _copiar_rtf(self):
+        """Só RTF + texto: para o caso de o Outlook clássico/Word não trazer as imagens do HTML."""
+        if not self.projeto:
+            return
+        md = QMimeData()
+        self._por_rtf(md, mensagem.rtf_para_copiar(self.email, self.fmt, self.projeto.pasta / "figuras"))
+        md.setText(mensagem.gerar_texto(self.email, self.fmt))
+        QGuiApplication.clipboard().setMimeData(md)
+        self.aviso.emit("E-mail copiado (RTF) — cole no Outlook clássico ou no Word")
+
+    @staticmethod
+    def _por_rtf(md: QMimeData, rtf: str):
+        dados = rtf.encode("ascii", errors="replace")       # o RTF gerado já é 100% ASCII
+        md.setData('application/x-qt-windows-mime;value="Rich Text Format"', dados)
+        md.setData("text/rtf", dados)
 
     def _copiar_texto(self):
-        QGuiApplication.clipboard().setText(mensagem.gerar_texto(self.email, self.assinatura))
+        QGuiApplication.clipboard().setText(mensagem.gerar_texto(self.email, self.fmt))
         self.aviso.emit("Texto copiado")
 
     def _copiar_assunto(self):
@@ -907,6 +930,29 @@ class PaginaVazia(Pagina):
 
 
 # ====================================================================== configurações
+def salvar_imagem_assinatura(origem: Path) -> Path:
+    """Copia a imagem para a pasta do programa (em PNG, sem perder qualidade), para não depender
+    do arquivo original continuar existindo."""
+    from PIL import Image
+    from .config import pasta_app
+    destino = pasta_app() / f"assinatura_{datetime.now():%Y%m%d%H%M%S}.png"
+    with Image.open(origem) as im:
+        im = im.convert("RGBA") if im.mode in ("P", "LA", "RGBA") else im.convert("RGB")
+        im.save(destino, optimize=True)
+    return destino
+
+
+def limpar_imagens_assinatura(manter: str):
+    """Apaga cópias antigas, guardando só a imagem em uso."""
+    from .config import pasta_app
+    for antiga in pasta_app().glob("assinatura_*.png"):
+        if not manter or antiga != Path(manter):
+            try:
+                antiga.unlink()
+            except OSError:
+                pass
+
+
 class DialogoConfig(QDialog):
     def __init__(self, cfg: Config, pai=None):
         super().__init__(pai)
@@ -920,6 +966,35 @@ class DialogoConfig(QDialog):
         self.assinatura = QPlainTextEdit(cfg.assinatura); self.assinatura.setFixedHeight(96)
         self.assinatura.setPlaceholderText("Seu Nome\nAnalista de Suporte | TID Software\n(00) 0000-0000 | www.tidsoftware.com.br")
         f.addRow("Assinatura do e-mail:", self.assinatura)
+        self.img_assin = cfg.assinatura_imagem
+        ha = QHBoxLayout(); ha.setSpacing(8)
+        self.prev_assin = QLabel(); self.prev_assin.setMinimumHeight(40)
+        self.prev_assin.setStyleSheet("background:#FFFFFF; border:1px solid #DDDDDD; border-radius:6px; padding:4px")
+        ha.addWidget(self.prev_assin, 1)
+        bi = botao("Escolher imagem…", "upload", tam=15); bi.clicked.connect(self._escolher_img)
+        self.bt_tirar = botao("", "lixeira", "icone", 16); self.bt_tirar.setToolTip("Remover imagem")
+        self.bt_tirar.clicked.connect(lambda: self._definir_img(""))
+        ha.addWidget(bi); ha.addWidget(self.bt_tirar)
+        f.addRow("Imagem da assinatura:", ha)
+        self.larg_assin = QSpinBox(); self.larg_assin.setRange(0, 1200); self.larg_assin.setSingleStep(10)
+        self.larg_assin.setValue(cfg.assinatura_imagem_largura); self.larg_assin.setSuffix(" px")
+        self.larg_assin.setSpecialValueText("tamanho original (até 600 px)")
+        self.larg_assin.setButtonSymbols(QSpinBox.NoButtons)
+        f.addRow("Largura da imagem:", self.larg_assin)
+        self._definir_img(cfg.assinatura_imagem)
+        hf = QHBoxLayout(); hf.setSpacing(8)
+        self.fonte = QComboBox(); self.fonte.setEditable(True)
+        self.fonte.addItems(["Aptos", "Calibri", "Arial", "Segoe UI", "Verdana", "Tahoma"])
+        self.fonte.setCurrentText(cfg.fonte_email)
+        self.tam_fonte = QSpinBox(); self.tam_fonte.setRange(8, 16); self.tam_fonte.setValue(cfg.tamanho_fonte_email)
+        self.tam_fonte.setSuffix(" pt"); self.tam_fonte.setButtonSymbols(QSpinBox.NoButtons)
+        hf.addWidget(self.fonte, 1); hf.addWidget(self.tam_fonte)
+        f.addRow("Fonte do e-mail:", hf)
+        self.larg_img = QSpinBox(); self.larg_img.setRange(400, 1600); self.larg_img.setSingleStep(50)
+        self.larg_img.setValue(cfg.largura_imagem_email); self.larg_img.setSuffix(" px")
+        self.larg_img.setButtonSymbols(QSpinBox.NoButtons)
+        self.larg_img.setToolTip("As telas mantêm a resolução original; este é só o tamanho em que aparecem no e-mail.")
+        f.addRow("Largura máx. das telas:", self.larg_img)
         self.tom = QComboBox()
         self.tom.addItem("Cordial (\"Olá, Maria\", trata por você)", "cordial")
         self.tom.addItem("Formal (\"Prezada Maria\", trata por senhor/senhora)", "formal")
@@ -967,6 +1042,26 @@ class DialogoConfig(QDialog):
         bb.accepted.connect(self._ok); bb.rejected.connect(self.reject)
         f.addRow(bb)
 
+    def _escolher_img(self):
+        arq, _ = QFileDialog.getOpenFileName(self, "Imagem da assinatura", str(Path.home()),
+                                             "Imagens (*.png *.jpg *.jpeg *.gif *.bmp);;Todos (*.*)")
+        if not arq:
+            return
+        try:
+            self._definir_img(str(salvar_imagem_assinatura(Path(arq))))
+        except Exception as e:
+            QMessageBox.warning(self, "Imagem", f"Não foi possível usar esta imagem: {e}")
+
+    def _definir_img(self, caminho: str):
+        self.img_assin = caminho
+        px = QPixmap(caminho) if caminho and Path(caminho).exists() else QPixmap()
+        if px.isNull():
+            self.img_assin = ""
+            self.prev_assin.clear(); self.prev_assin.setText("  nenhuma imagem")
+        else:
+            self.prev_assin.setPixmap(px.scaled(230, 48, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        self.bt_tirar.setEnabled(bool(self.img_assin))
+
     def _escolher_pasta(self):
         d = QFileDialog.getExistingDirectory(self, "Pasta das respostas", self.pasta.text())
         if d:
@@ -981,6 +1076,11 @@ class DialogoConfig(QDialog):
     def _aplicar(self, cfg: Config):
         cfg.tema = self.tema.currentData()
         cfg.assinatura = self.assinatura.toPlainText().strip()
+        cfg.assinatura_imagem = self.img_assin
+        cfg.assinatura_imagem_largura = self.larg_assin.value()
+        cfg.fonte_email = self.fonte.currentText().strip() or "Aptos"
+        cfg.tamanho_fonte_email = self.tam_fonte.value()
+        cfg.largura_imagem_email = self.larg_img.value()
         cfg.tom = self.tom.currentData()
         cfg.incluir_telas = self.incluir.isChecked()
         cfg.max_telas_email = self.max_telas.value()
@@ -1004,6 +1104,7 @@ class DialogoConfig(QDialog):
     def _ok(self):
         self._aplicar(self.cfg)
         self.cfg.salvar()
+        limpar_imagens_assinatura(self.cfg.assinatura_imagem)
         self.accept()
 
 
@@ -1143,7 +1244,7 @@ class Janela(QMainWindow):
         p = self.projeto
         prox = p.proxima_etapa()
         if prox is None:
-            self.p_res.mostrar(p, self.cfg.assinatura); self.paginas.setCurrentWidget(self.p_res)
+            self.p_res.mostrar(p, mensagem.Formato.de_config(self.cfg)); self.paginas.setCurrentWidget(self.p_res)
         elif prox == "respondido":
             an = p.ler_json("ia/email_inicial.json")
             self.p_perg.mostrar(an["perguntas"], p.dados.get("respostas", {})); self.paginas.setCurrentWidget(self.p_perg)
@@ -1313,7 +1414,7 @@ class Janela(QMainWindow):
         self.thread = None; self.trab = None
         self.projeto = Projeto.abrir(self.projeto.pasta)
         self._carregar_lista(self.projeto.pasta)
-        self.p_res.mostrar(self.projeto, self.cfg.assinatura)
+        self.p_res.mostrar(self.projeto, mensagem.Formato.de_config(self.cfg))
         if status == "claude":
             mostrar_erro_claude(self, msg)
         elif status in ("erro", "parado"):
@@ -1327,27 +1428,29 @@ class Janela(QMainWindow):
         if Pipeline(self.projeto, self.cfg).desfazer_ajuste():
             self.toast.mostrar("Ajuste desfeito")
         self.projeto = Projeto.abrir(self.projeto.pasta)
-        self.p_res.mostrar(self.projeto, self.cfg.assinatura)
+        self.p_res.mostrar(self.projeto, mensagem.Formato.de_config(self.cfg))
 
     def _assunto(self, assunto: str):
         if self.projeto and not self._rodando():
             Pipeline(self.projeto, self.cfg).atualizar_assunto(assunto)
             self.projeto = Projeto.abrir(self.projeto.pasta)
-            self.p_res.mostrar(self.projeto, self.cfg.assinatura)
+            self.p_res.mostrar(self.projeto, mensagem.Formato.de_config(self.cfg))
 
     def _config(self):
-        antes = (self.cfg.assinatura, self.cfg.tom)
+        visual = lambda c: (c.assinatura, c.assinatura_imagem, c.assinatura_imagem_largura, c.fonte_email,
+                            c.tamanho_fonte_email, c.largura_imagem_email)
+        antes = visual(self.cfg)
         if DialogoConfig(self.cfg, self).exec():
             self.aplicar_tema(self.cfg.tema)
             self._carregar_lista()
             if self.projeto and not self._rodando() and self.projeto.proxima_etapa() is None:
-                if antes[0] != self.cfg.assinatura:      # a assinatura entra direto no e-mail aberto
+                if antes != visual(self.cfg):      # assinatura e formatação entram direto no e-mail aberto
                     try:
                         Pipeline(self.projeto, self.cfg).gerar_documento()
                     except Exception:
                         pass
                 self.projeto = Projeto.abrir(self.projeto.pasta)
-                self.p_res.mostrar(self.projeto, self.cfg.assinatura)
+                self.p_res.mostrar(self.projeto, mensagem.Formato.de_config(self.cfg))
 
     def _rodando(self) -> bool:
         return self.thread is not None

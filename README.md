@@ -20,7 +20,10 @@ motor (transcrição local, captura de telas, Claude Code), mas a saída é um e
 2. O programa transcreve, captura as telas e o Claude escreve o e-mail (1 a 4 minutos).
    Se algo essencial não ficou claro no vídeo, ele pergunta antes de finalizar (com sugestão de resposta).
 3. Na tela do e-mail pronto:
-   - **Copiar e-mail** – copia formatado, com as imagens. Cole no Outlook, Gmail ou sistema de chamados;
+   - **Copiar e-mail** – copia formatado, com as imagens embutidas. Cole no Outlook (novo ou clássico),
+     Outlook na web, Gmail ou sistema de chamados. Vão juntos HTML com as imagens dentro dele, RTF com
+     as imagens (Outlook clássico/Word) e texto, e cada programa usa o formato que entende melhor.
+     Se o Outlook clássico colar sem imagens, use **Outras cópias › Copiar para Outlook clássico / Word (RTF)**;
    - **Abrir como novo e-mail** – abre o `.eml` no Outlook como mensagem nova (assunto, corpo e imagens),
      é só conferir o destinatário e enviar;
    - **Copiar só texto** – versão sem formatação;
@@ -28,7 +31,17 @@ motor (transcrição local, captura de telas, Claude Code), mas a saída é um e
    - **Ajustar com IA** – peça o que quiser ("mais curto", "mais formal", "explique também como alterar um
      romaneio já gravado", "sem imagens"…). Dá para **desfazer** o último ajuste.
 
-Na primeira vez, configure em **Configurações** a sua **assinatura** e o **tom** (cordial ou formal).
+Na primeira vez, abra **Configurações** e defina:
+- **Assinatura:** texto e/ou **imagem** (PNG, JPG ou GIF; a imagem é copiada para a pasta do programa);
+- **Tom:** cordial ou formal;
+- **Fonte:** padrão Aptos 11 pt, a do Outlook atual (use Calibri se o seu Outlook for mais antigo);
+- **Largura máxima das telas:** padrão 800 px.
+
+O e-mail não fixa largura nem margens: ocupa a largura da janela, como uma mensagem escrita no próprio
+Outlook. As telas mantêm a **resolução original** do vídeo (PNG, sem perdas). A largura máxima define só
+o tamanho em que elas aparecem, e o texto continua nítido ao ampliar ou em monitores de alta resolução.
+Telas acima de 2560 px são reduzidas e vídeos por link são baixados em até 1440p, para o programa
+continuar leve.
 
 ## Como funciona
 

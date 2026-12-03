@@ -40,8 +40,8 @@ def _opcoes(ffmpeg: str | None) -> dict:
         "retries": 5,
         "fragment_retries": 5,
         "continuedl": True,          # retoma um download interrompido (.part)
-        # Até 1080p é o suficiente para ler as telas e mantém o arquivo menor.
-        "format": "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b",
+        # Até 1440p: telas nítidas no e-mail sem deixar o download e a análise pesados.
+        "format": "bv*[height<=1440]+ba/b[height<=1440]/bv*+ba/b",
         "merge_output_format": "mp4",
     }
     if ffmpeg:
