@@ -438,3 +438,51 @@ def test_area_transferencia_windows_grava_html_e_texto():
         u.CloseClipboard()
     assert html.encode("utf-8") in lido and b"StartFragment:" in lido
     assert texto == "Olá, Maria"
+
+
+# ---------------------------------------------------------------- estabilidade da interface
+@pytest.mark.parametrize("modo", ["executar", "ajustar"])
+def test_progresso_atualiza_a_tela_so_na_thread_principal(tmp_path, video_sintetico, monkeypatch, modo):
+    """Regressão: uma lambda ligada ao sinal de progresso redesenhava a tela a partir da thread de
+    processamento, o que fecha o programa de forma aleatória no Windows."""
+    import os
+    import time
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    from PySide6.QtCore import QThread
+    from PySide6.QtWidgets import QApplication
+    from gerador import gui
+
+    class PipelineFalso:
+        def __init__(self, projeto, cfg, aviso):
+            self.aviso = aviso
+        def executar(self):
+            for i in range(20):
+                self.aviso("Transcrevendo o áudio…", i / 20)
+        def ajustar(self, pedido):
+            for i in range(20):
+                self.aviso("O Claude está ajustando o e-mail…", None)
+        def cancelar(self):
+            pass
+
+    monkeypatch.setattr(gui, "Pipeline", PipelineFalso)
+    app = QApplication.instance() or QApplication([])
+    Config(pasta_projetos=str(tmp_path / "proj")).salvar()
+    w = gui.Janela()
+    principal = QThread.currentThread()
+    threads = []
+    for pagina, metodo in ((w.p_proj, "mostrar"), (w.p_proj, "progresso"), (w.p_res, "progresso")):
+        original = getattr(pagina, metodo)
+        monkeypatch.setattr(pagina, metodo, lambda *a, _o=original, **k: (threads.append(QThread.currentThread()), _o(*a, **k)))
+    w.projeto = Projeto.criar(str(tmp_path / "proj"), "Teste", str(video_sintetico))
+    if modo == "executar":
+        w._executar()
+    else:
+        monkeypatch.setattr(w.p_res, "mostrar", lambda *a, **k: None)   # sem e-mail pronto neste teste
+        w._ajustar("deixe mais curto")
+    limite = time.time() + 10
+    while w._rodando() and time.time() < limite:
+        app.processEvents(); time.sleep(0.01)
+    assert not w._rodando() and threads
+    assert all(t is principal for t in threads)
+    w.close()
