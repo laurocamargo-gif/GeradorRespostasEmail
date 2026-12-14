@@ -83,7 +83,8 @@ class Pipeline:
         incluir = self.p.dados.get("incluir_telas", self.cfg.incluir_telas)
         prompt = prompts.email_inicial(self.p.nome, self.p.cliente, self.p.dados.get("mensagem_cliente", ""),
                                        transcricao.como_texto(segs), info["telas"], self.cfg.tom,
-                                       incluir, self.cfg.max_telas_email)
+                                       incluir, self.cfg.max_telas_email,
+                                       self.p.dados.get("anexos_cliente") or [])
         self.aviso("O Claude está assistindo às telas e escrevendo o e-mail. "
                    "Isso costuma levar de 1 a 4 minutos…", None)
         an = self.ia.gerar_json(prompt, esquema.EMAIL, self.p.pasta, self.p.pasta / "ia" / "email_inicial.log")

@@ -8,8 +8,8 @@ from pathlib import Path
 from PySide6.QtCore import (QEasingCurve, QObject, QPropertyAnimation, QRectF, QSize, Qt, QThread,
                             QTimer, QUrl, Signal)
 from PySide6.QtCore import QMimeData
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter, QPen, QPixmap,
-                           QTextDocument)
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QImage, QPainter, QPen,
+                           QPixmap, QTextDocument)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
     QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QButtonGroup, QSpinBox, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget,
 )
 
-from . import __version__, area_transferencia, download, marca, mensagem, tema, video
+from . import __version__, area_transferencia, download, email_cliente, marca, mensagem, tema, video
 from .config import Config
 from .ia import ErroIA, criar_provedor
 from .ia.claude_local import ClaudeNaoEncontrado
@@ -465,6 +465,59 @@ class Pagina(QWidget):
         return t, s
 
 
+class CaixaEmailCliente(QPlainTextEdit):
+    """Caixa do e-mail do cliente: aceita texto colado, arquivos .eml/.msg arrastados e prints colados
+    (Ctrl+V de uma imagem vira anexo, que o Claude também vai olhar)."""
+    arquivo = Signal(str)          # .eml/.msg/.txt solto na caixa
+    imagem = Signal(QImage)        # print colado ou arrastado
+
+    def __init__(self):
+        super().__init__()
+        self.setAcceptDrops(True)
+
+    def _arquivos(self, md) -> list[str]:
+        return [u.toLocalFile() for u in md.urls() if u.isLocalFile()]
+
+    def canInsertFromMimeData(self, md):
+        return md.hasImage() or bool(self._arquivos(md)) or super().canInsertFromMimeData(md)
+
+    def insertFromMimeData(self, md):
+        arqs = self._arquivos(md)
+        if arqs:
+            for a in arqs:
+                if a.lower().endswith(email_cliente.EXTENSOES):
+                    self.arquivo.emit(a)
+                elif a.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".gif")):
+                    img = QImage(a)
+                    if not img.isNull():
+                        self.imagem.emit(img)
+            return
+        if md.hasImage() and not md.hasText():
+            img = md.imageData()
+            if isinstance(img, QImage) and not img.isNull():
+                self.imagem.emit(img)
+            return
+        super().insertFromMimeData(md)
+
+    def dragEnterEvent(self, e):
+        if self._arquivos(e.mimeData()) or e.mimeData().hasImage():
+            e.acceptProposedAction()
+        else:
+            super().dragEnterEvent(e)
+
+    def dragMoveEvent(self, e):
+        if self._arquivos(e.mimeData()) or e.mimeData().hasImage():
+            e.acceptProposedAction()
+        else:
+            super().dragMoveEvent(e)
+
+    def dropEvent(self, e):
+        if self._arquivos(e.mimeData()) or e.mimeData().hasImage():
+            self.insertFromMimeData(e.mimeData()); e.acceptProposedAction()
+        else:
+            super().dropEvent(e)
+
+
 # ====================================================================== páginas
 class PaginaNovo(Pagina):
     criar = Signal(str, str, str, dict)    # (origem, assunto, tipo: arquivo|link, dados extras)
@@ -499,18 +552,49 @@ class PaginaNovo(Pagina):
         self.nome = QLineEdit(); self.nome.setPlaceholderText("Ex.: Como informar o Valor Frete no romaneio")
         self.cliente = QLineEdit(); self.cliente.setPlaceholderText("Ex.: Maria – Transportes Silva")
         g.addWidget(self.nome, 1, 0); g.addWidget(self.cliente, 1, 1)
-        g.addWidget(rotulo("E-mail do cliente (opcional)", "suave"), 2, 1)
-        g.addWidget(rotulo("Mensagem do cliente (opcional) — cole a dúvida para a resposta ficar sob medida",
-                           "suave", True), 2, 0)
-        self.mensagem = QPlainTextEdit(); self.mensagem.setFixedHeight(84)
-        self.mensagem.setPlaceholderText("Cole aqui o e-mail ou a dúvida que o cliente enviou…")
+        g.addWidget(rotulo("Para (e-mail do cliente)", "suave"), 2, 0)
         self.para = QLineEdit(); self.para.setPlaceholderText("cliente@empresa.com.br")
-        g.addWidget(self.mensagem, 3, 0, 2, 1)
-        g.addWidget(self.para, 3, 1, Qt.AlignTop)
+        g.addWidget(self.para, 3, 0)
         self.telas = QCheckBox("Incluir as telas no e-mail"); self.telas.setChecked(cfg.incluir_telas)
-        g.addWidget(self.telas, 4, 1, Qt.AlignTop)
+        g.addWidget(self.telas, 3, 1)
         g.setColumnStretch(0, 3); g.setColumnStretch(1, 2)
         cv.addSpacing(6); cv.addLayout(g)
+
+        # ---- e-mail do cliente (contexto)
+        cab = QHBoxLayout(); cab.setSpacing(8)
+        cab.addWidget(rotulo("E-mail do cliente (opcional) — para a resposta continuar a conversa", "suave"))
+        cab.addStretch()
+        self.bt_importar = botao("Importar e-mail (.eml / .msg)", "email", tam=14)
+        self.bt_importar.setToolTip("Novo Outlook: abra o e-mail › ⋯ › Salvar como (gera .eml).\n"
+                                    "Outlook clássico: arraste o e-mail para a Área de Trabalho (gera .msg).\n"
+                                    "Depois importe o arquivo aqui ou arraste-o para a caixa.")
+        self.bt_importar.clicked.connect(self._importar)
+        cab.addWidget(self.bt_importar)
+        cv.addSpacing(6); cv.addLayout(cab)
+        self.mensagem = CaixaEmailCliente(); self.mensagem.setMinimumHeight(130)
+        self.mensagem.setPlaceholderText(
+            "Cole aqui o e-mail que o cliente enviou — de preferência a conversa inteira, com as respostas "
+            "anteriores (Ctrl+A e Ctrl+C no e-mail aberto).\n"
+            "Também dá para arrastar o arquivo .eml/.msg para cá ou colar prints (Ctrl+V) que o cliente mandou.\n"
+            "O e-mail gerado vai responder ao que o cliente perguntou, como continuação da conversa.")
+        self.mensagem.arquivo.connect(self._ler_arquivo)
+        self.mensagem.imagem.connect(self._colar_imagem)
+        cv.addWidget(self.mensagem)
+        lin_anexos = QHBoxLayout(); lin_anexos.setSpacing(8)
+        self.lbl_anexos = rotulo("", "suave")
+        self.bt_tirar_anexos = botao("Remover imagens", "lixeira", tam=13)
+        self.bt_tirar_anexos.clicked.connect(self._limpar_anexos)
+        lin_anexos.addWidget(self.lbl_anexos); lin_anexos.addWidget(self.bt_tirar_anexos); lin_anexos.addStretch()
+        cv.addLayout(lin_anexos)
+        self.anexos: list[str] = []
+        self._pasta_anexos = Path(tempfile.gettempdir()) / "GeradorRespostasEmailTID" / "email_cliente"
+        self._pasta_anexos.mkdir(parents=True, exist_ok=True)
+        for velho in self._pasta_anexos.glob("*"):      # sobras de sessões anteriores
+            try:
+                velho.unlink()
+            except OSError:
+                pass
+        self._mostrar_anexos()
         h = QHBoxLayout()
         self.bt = botao("Gerar e-mail", "play", "primario", 14)
         self.bt.clicked.connect(self._iniciar)
@@ -544,6 +628,58 @@ class PaginaNovo(Pagina):
         if not self.nome.text().strip() and info.get("titulo"):
             self.nome.setText(info["titulo"][:80])
 
+    # ---- e-mail do cliente
+    def _importar(self):
+        arq, _ = QFileDialog.getOpenFileName(self, "E-mail do cliente", "",
+                                             "E-mails (*.eml *.msg *.txt *.html *.htm);;Todos (*.*)")
+        if arq:
+            self._ler_arquivo(arq)
+
+    def _ler_arquivo(self, arq: str):
+        try:
+            em = email_cliente.ler(arq)
+        except Exception as e:
+            QMessageBox.warning(self, "E-mail do cliente", f"Não foi possível ler o e-mail:\n{e}")
+            return
+        if not em.texto.strip() and not em.imagens:
+            QMessageBox.information(self, "E-mail do cliente", "O arquivo não tem texto nem imagens.")
+            return
+        self.mensagem.setPlainText(email_cliente.anexar_texto(self.mensagem.toPlainText(), em.como_contexto()))
+        for nome, dados in em.imagens:
+            self._guardar_imagem(dados, Path(nome).suffix or ".png")
+        if not self.para.text().strip() and em.email:
+            self.para.setText(em.email)
+        if not self.cliente.text().strip() and em.remetente and "@" not in em.remetente:
+            self.cliente.setText(em.remetente)
+        if not self.nome.text().strip() and em.assunto:
+            self.nome.setText(email_cliente.assunto_sem_prefixo(em.assunto)[:80])
+        self._mostrar_anexos()
+
+    def _guardar_imagem(self, dados: bytes, ext: str):
+        if len(self.anexos) >= email_cliente.MAX_IMAGENS:
+            return
+        arq = self._pasta_anexos / f"imagem_{len(self.anexos) + 1:02d}_{datetime.now():%H%M%S%f}{ext}"
+        arq.write_bytes(dados)
+        self.anexos.append(str(arq))
+
+    def _colar_imagem(self, img: QImage):
+        if len(self.anexos) >= email_cliente.MAX_IMAGENS:
+            QMessageBox.information(self, "Imagens", f"Limite de {email_cliente.MAX_IMAGENS} imagens do cliente.")
+            return
+        arq = self._pasta_anexos / f"print_{len(self.anexos) + 1:02d}_{datetime.now():%H%M%S%f}.png"
+        if img.save(str(arq), "PNG"):
+            self.anexos.append(str(arq))
+            self._mostrar_anexos()
+
+    def _limpar_anexos(self):
+        self.anexos = []
+        self._mostrar_anexos()
+
+    def _mostrar_anexos(self):
+        n = len(self.anexos)
+        self.lbl_anexos.setText((f"{n} imagem do cliente" if n == 1 else f"{n} imagens do cliente") + " — o Claude também vai olhar" if n else "")
+        self.lbl_anexos.setVisible(bool(n)); self.bt_tirar_anexos.setVisible(bool(n))
+
     def _iniciar(self):
         por_link = self.origens.currentWidget() is self.link
         if por_link:
@@ -562,12 +698,14 @@ class PaginaNovo(Pagina):
             self.nome.setFocus()
             return
         extras = {"cliente": self.cliente.text().strip(), "mensagem_cliente": self.mensagem.toPlainText().strip(),
-                  "para": self.para.text().strip(), "incluir_telas": self.telas.isChecked()}
+                  "para": self.para.text().strip(), "incluir_telas": self.telas.isChecked(),
+                  "anexos_cliente": list(self.anexos)}
         self.criar.emit(origem, self.nome.text().strip(), "link" if por_link else "arquivo", extras)
 
     def limpar(self):
         self.area.limpar(); self.link.limpar(); self.nome.clear(); self.cliente.clear()
         self.mensagem.clear(); self.para.clear(); self.telas.setChecked(self.cfg.incluir_telas)
+        self._limpar_anexos()
 
 
 class PaginaProjeto(Pagina):

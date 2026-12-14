@@ -23,6 +23,13 @@ FMT = mensagem.Formato(assinatura=ASSINATURA)
 
 
 @pytest.fixture
+def qapp(monkeypatch):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
 def img_assinatura(tmp_path) -> Path:
     from PIL import Image
     arq = tmp_path / "assin.png"
@@ -486,3 +493,177 @@ def test_progresso_atualiza_a_tela_so_na_thread_principal(tmp_path, video_sintet
     assert not w._rodando() and threads
     assert all(t is principal for t in threads)
     w.close()
+
+
+# ---------------------------------------------------------------- e-mail do cliente (contexto)
+def _png(tmp_path, nome, tam, ruido=True) -> bytes:
+    """PNG com ruído (não comprime) para passar do tamanho mínimo de 'print'."""
+    import io
+    import random
+    from PIL import Image
+    im = Image.new("RGB", tam, "white")
+    if ruido:
+        rnd = random.Random(1)
+        im.putdata([(rnd.randrange(256), rnd.randrange(256), rnd.randrange(256)) for _ in range(tam[0] * tam[1])])
+    b = io.BytesIO(); im.save(b, "PNG")
+    return b.getvalue()
+
+
+def _msg_outlook(destino: Path, props: dict[str, bytes], anexos: list[dict[str, bytes]]):
+    """Escreve um .msg mínimo (Compound File v3) só para teste: propriedades na raiz e anexos em
+    sub-pastas '__attach_version1.0_#0000000N'. Cada stream é completado até 4096 bytes para ficar
+    fora do mini-stream (o leitor ignora os zeros do fim)."""
+    import struct
+    FREE, END, FATSECT = 0xFFFFFFFF, 0xFFFFFFFE, 0xFFFFFFFD
+    entradas = [{"nome": "Root Entry", "tipo": 5, "filhos": []}]
+
+    def stream(nome, dados):
+        dados = dados + b"\0" * (max(4096, len(dados)) - len(dados))
+        dados += b"\0" * (-len(dados) % 512)
+        entradas.append({"nome": nome, "tipo": 2, "dados": dados, "filhos": []})
+        return len(entradas) - 1
+
+    for k, v in props.items():
+        entradas[0]["filhos"].append(stream(k, v))
+    for i, an in enumerate(anexos):
+        entradas.append({"nome": f"__attach_version1.0_#{i:08X}", "tipo": 1, "filhos": []})
+        ia = len(entradas) - 1
+        entradas[0]["filhos"].append(ia)
+        for k, v in an.items():
+            entradas[ia]["filhos"].append(stream(k, v))
+    # setores: dados, diretório, FAT
+    fat, setores, prox = [], [], 0
+    for e in entradas:
+        if e["tipo"] == 2:
+            n = len(e["dados"]) // 512
+            e["inicio"] = prox
+            fat += [prox + j + 1 for j in range(n - 1)] + [END]
+            setores.append(e["dados"]); prox += n
+    n_dir = -(-len(entradas) // 4)
+    inicio_dir = prox
+    fat += [prox + j + 1 for j in range(n_dir - 1)] + [END]; prox += n_dir
+    n_fat = 1
+    while (prox + n_fat) > n_fat * 128:
+        n_fat += 1
+    fat += [FATSECT] * n_fat
+    fat += [FREE] * (n_fat * 128 - len(fat))
+    for e in entradas:                       # irmãos encadeados pela direita
+        e.update(esq=FREE, dir=FREE, filho=FREE)
+    for e in entradas:
+        if e["filhos"]:
+            e["filho"] = e["filhos"][0]
+            for a, b in zip(e["filhos"], e["filhos"][1:]):
+                entradas[a]["dir"] = b
+    dir_bytes = b""
+    for e in entradas:
+        nome = e["nome"].encode("utf-16-le") + b"\0\0"
+        ini = e.get("inicio", END if e["tipo"] == 5 else 0)
+        tam = len(e.get("dados", b""))
+        dir_bytes += (nome.ljust(64, b"\0") + struct.pack("<HBBIII", len(nome), e["tipo"], 1, e["esq"], e["dir"],
+                      e["filho"]) + b"\0" * 36 + struct.pack("<IQ", ini, tam))
+    dir_bytes += (struct.pack("<64sHBBIII", b"", 0, 0, 0, FREE, FREE, FREE) + b"\0" * 36
+                  + struct.pack("<IQ", 0, 0)) * (n_dir * 4 - len(entradas))
+    difat = [prox + j for j in range(n_fat)] + [FREE] * (109 - n_fat)
+    cab = (bytes.fromhex("D0CF11E0A1B11AE1") + b"\0" * 16 + struct.pack("<HHHHH", 0x3E, 3, 0xFFFE, 9, 6)
+           + b"\0" * 6 + struct.pack("<IIIIIIIII", 0, n_fat, inicio_dir, 0, 4096, END, 0, END, 0)
+           + struct.pack("<109I", *difat))
+    destino.write_bytes(cab + b"".join(setores) + dir_bytes + struct.pack(f"<{len(fat)}I", *fat))
+
+
+def test_le_email_eml_do_cliente_com_print(tmp_path):
+    from email.message import EmailMessage
+    from gerador import email_cliente
+    m = EmailMessage()
+    m["From"] = "Maria Souza <maria@transportes.com.br>"
+    m["Subject"] = "RE: ENC: Valor do frete no romaneio"
+    m["Date"] = "Mon, 14 Dec 2026 10:30:00 -0300"
+    m.set_content("Olá, fiz o que vocês mandaram mas o campo continua bloqueado.\n\n"
+                  "De: Suporte TID\nEnviado: sexta-feira\n> Para informar o frete, acesse Cadastros…")
+    m.add_alternative("<p>Olá, fiz o que vocês mandaram mas o campo <b>continua bloqueado</b>.</p>", subtype="html")
+    m.get_payload()[1].add_related(_png(tmp_path, "p", (400, 250)), "image", "png", cid="<print1>")
+    m.add_attachment(_png(tmp_path, "logo", (60, 20), False), "image", "png", filename="logo.png")   # assinatura
+    m.add_attachment(_png(tmp_path, "erro", (500, 300)), "image", "png", filename="erro.png")
+    arq = tmp_path / "cliente.eml"
+    arq.write_bytes(bytes(m))
+    em = email_cliente.ler(arq)
+    assert em.remetente == "Maria Souza" and em.email == "maria@transportes.com.br"
+    assert em.data == "14/12/2026 10:30" and "continua bloqueado" in em.texto and "Para informar o frete" in em.texto
+    assert [n for n, _ in em.imagens] == ["imagem_01.png", "imagem_02.png"]     # o logotipo pequeno ficou de fora
+    ctx = em.como_contexto()
+    assert ctx.startswith("De: Maria Souza <maria@transportes.com.br>") and "Assunto: RE: ENC:" in ctx
+    assert email_cliente.assunto_sem_prefixo(em.assunto) == "Valor do frete no romaneio"
+
+
+def test_le_email_msg_do_outlook_classico(tmp_path):
+    from gerador import email_cliente
+    u = lambda t: t.encode("utf-16-le")
+    arq = tmp_path / "cliente.msg"
+    _msg_outlook(arq, {
+        "__substg1.0_0037001F": u("RES: Dúvida no romaneio"),
+        "__substg1.0_0C1A001F": u("João Pereira"),
+        "__substg1.0_5D01001F": u("joao@cliente.com.br"),
+        "__substg1.0_007D001F": u("Date: Tue, 15 Dec 2026 09:05:00 -0300\r\nX-Teste: 1\r\n"),
+        "__substg1.0_1000001F": u("Bom dia,\r\nonde fica a opção de frete por peso?\r\n\r\nJoão"),
+    }, [
+        {"__substg1.0_3707001F": u("print.png"), "__substg1.0_37010102": _png(tmp_path, "a", (420, 260))},
+        {"__substg1.0_3707001F": u("icone.png"), "__substg1.0_37010102": _png(tmp_path, "b", (32, 32), False)},
+    ])
+    em = email_cliente.ler(arq)
+    assert em.assunto == "RES: Dúvida no romaneio" and em.remetente == "João Pereira"
+    assert em.email == "joao@cliente.com.br" and em.data == "15/12/2026 09:05"
+    assert em.texto == "Bom dia,\nonde fica a opção de frete por peso?\n\nJoão"
+    assert len(em.imagens) == 1 and em.imagens[0][1].startswith(b"\x89PNG")
+
+
+def test_le_email_html_e_texto(tmp_path):
+    from gerador import email_cliente
+    (tmp_path / "a.html").write_text("<html><head><style>p{}</style></head><body><p>Linha 1</p><ul><li>item"
+                                     "</li></ul><p>&nbsp;Fim&amp;</p></body></html>", encoding="utf-8")
+    assert email_cliente.ler(tmp_path / "a.html").texto == "Linha 1\n\n- item\n\nFim&"
+    (tmp_path / "b.txt").write_bytes("Olá, ação".encode("cp1252"))
+    assert email_cliente.ler(tmp_path / "b.txt").texto == "Olá, ação"
+    assert email_cliente.anexar_texto("", "novo") == "novo"
+    assert email_cliente.anexar_texto("novo e mais", "novo") == "novo e mais"
+
+
+def test_prompt_trata_email_do_cliente_como_continuacao():
+    telas = json.loads((FIX / "video.json").read_text(encoding="utf-8"))["telas"]
+    p = prompts.email_inicial("Frete", "Maria", "De: Maria\n\nContinua bloqueado", "[0:01] fala", telas,
+                              anexos_cliente=["cliente/imagem_01.png"])
+    assert "Continua bloqueado" in p and "cliente/imagem_01.png" in p and "continuação" in p
+    assert "não enviou mensagem" not in p
+    p = prompts.email_inicial("Frete", "", "", "[0:01] fala", telas, anexos_cliente=["cliente/imagem_01.png"])
+    assert "cliente/imagem_01.png" in p and "não enviou mensagem" not in p
+
+
+@precisa_ffmpeg
+def test_imagens_do_cliente_vao_para_o_projeto_e_para_a_ia(tmp_path, video_sintetico, monkeypatch):
+    img = tmp_path / "print.png"
+    img.write_bytes(_png(tmp_path, "x", (300, 200)))
+    ia, cfg, p = _rodar_ate_o_fim(tmp_path, video_sintetico, monkeypatch, mensagem_cliente="Não achei o campo",
+                                  anexos_cliente=[str(img)])
+    assert p.dados["anexos_cliente"] == ["cliente/imagem_01.png"]
+    assert (p.pasta / "cliente" / "imagem_01.png").read_bytes() == img.read_bytes()
+    with pytest.raises(Interrompido):
+        Pipeline(p, cfg).executar()
+    assert "cliente/imagem_01.png" in ia.chamadas[0] and "Não achei o campo" in ia.chamadas[0]
+
+
+def test_tela_nova_importa_email_do_cliente(tmp_path, monkeypatch, qapp):
+    from email.message import EmailMessage
+    from gerador import gui
+    m = EmailMessage()
+    m["From"] = "Ana Lima <ana@cliente.com.br>"; m["Subject"] = "RE: Romaneio"
+    m.set_content("Ainda não consegui.")
+    m.add_attachment(_png(tmp_path, "e", (400, 300)), "image", "png", filename="erro.png")
+    arq = tmp_path / "c.eml"; arq.write_bytes(bytes(m))
+    pg = gui.PaginaNovo(Config(pasta_projetos=str(tmp_path)))
+    pg._ler_arquivo(str(arq))
+    assert pg.para.text() == "ana@cliente.com.br" and pg.cliente.text() == "Ana Lima" and pg.nome.text() == "Romaneio"
+    assert "Ainda não consegui." in pg.mensagem.toPlainText() and len(pg.anexos) == 1
+    from PySide6.QtGui import QImage
+    img = QImage(300, 200, QImage.Format_RGB32); img.fill(0x336699)
+    pg._colar_imagem(img)
+    assert len(pg.anexos) == 2 and all(Path(a).is_file() for a in pg.anexos)
+    pg.limpar()
+    assert pg.anexos == [] and pg.mensagem.toPlainText() == ""
