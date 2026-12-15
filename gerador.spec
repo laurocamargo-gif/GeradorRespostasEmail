@@ -9,6 +9,7 @@ for pkg in ("faster_whisper", "ctranslate2"):
     d, b, h = collect_all(pkg)
     datas += d; binaries += b; hidden += h
 from PyInstaller.utils.hooks import collect_submodules
+hidden += ["olefile"]                       # leitura de e-mails .msg do Outlook clássico
 hidden += collect_submodules("send2trash")    # envio para a Lixeira do Windows
 hidden += collect_submodules("yt_dlp")        # download de vídeos por link (extratores carregados sob demanda)
 datas += collect_data_files("onnxruntime")

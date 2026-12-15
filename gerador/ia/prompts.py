@@ -57,12 +57,44 @@ def _regras(incluir_telas: bool, max_telas: int) -> str:
     return REGRAS_GERAIS.format(max_telas=max_telas) if incluir_telas else SEM_FIGURAS
 
 
+def contexto_cliente(mensagem_cliente: str, anexos: list[str] | None = None) -> str:
+    """Bloco do prompt com o e-mail (ou a conversa) que o cliente enviou."""
+    anexos = anexos or []
+    if not mensagem_cliente.strip() and not anexos:
+        return "\nO cliente não enviou mensagem escrita: o vídeo explica o procedimento.\n"
+    partes = []
+    if mensagem_cliente.strip():
+        partes.append(f"""
+E-mail do cliente — pode ser só a dúvida ou a conversa inteira, com as mensagens anteriores citadas abaixo
+(as mais recentes ficam no topo):
+\"\"\"
+{mensagem_cliente.strip()}
+\"\"\"
+""")
+    if anexos:
+        partes.append("Imagens que o cliente enviou (prints da tela dele). Abra TODAS com a ferramenta Read: "
+                      "elas mostram o que ele está vendo ou o erro que aconteceu:\n"
+                      + "\n".join(f"- {a}" for a in anexos) + "\n")
+    partes.append("""Como usar o e-mail do cliente:
+- O vídeo foi gravado pelo colaborador justamente para responder a esse e-mail. Responda ao que o cliente
+  perguntou ou relatou NA MENSAGEM MAIS RECENTE, ponto por ponto, sem deixar nenhuma pergunta sem resposta.
+- Se for a continuação de uma conversa (já houve uma resposta da TID antes), escreva como continuação:
+  não se apresente de novo, não repita o que já foi explicado e retome só o necessário ("Complementando o
+  que enviamos…", "Sobre a sua dúvida em relação a…"). Concentre os passos no que é novo.
+- Use o nome com que o cliente assina para a saudação, a não ser que o colaborador tenha informado outro.
+- Use os termos que o cliente usou quando ajudarem a ligar a resposta à pergunta dele.
+- Se o cliente perguntou algo que o vídeo não responde, não invente: registre em "perguntas".
+- O assunto do e-mail deve manter o assunto da conversa do cliente (sem "RE:"), a não ser que não faça sentido.
+""")
+    return "".join(partes)
+
+
 def email_inicial(nome: str, cliente: str, mensagem_cliente: str, transcricao: str, telas: list[dict],
-                  tom: str = "cordial", incluir_telas: bool = True, max_telas: int = 5) -> str:
+                  tom: str = "cordial", incluir_telas: bool = True, max_telas: int = 5,
+                  anexos_cliente: list[str] | None = None) -> str:
     lista = "\n".join(f"- telas_grade/{t['arquivo']} (instante {t['tempo']:.1f}s, {t['largura']}x{t['altura']} px)"
                       for t in telas)
-    msg = (f"\nMensagem original do cliente (responda a ela):\n\"\"\"\n{mensagem_cliente.strip()}\n\"\"\"\n"
-           if mensagem_cliente.strip() else "\nO cliente não enviou mensagem escrita: o vídeo explica o procedimento.\n")
+    msg = contexto_cliente(mensagem_cliente, anexos_cliente)
     return f"""Você é analista de suporte da TID Software, que desenvolve o sistema SCI. Um colaborador gravou
 um vídeo mostrando como fazer um procedimento no sistema (ou explicando um assunto). Sua tarefa é escrever
 o e-mail de resposta ao cliente, com o passo a passo, de forma profissional, clara e objetiva.

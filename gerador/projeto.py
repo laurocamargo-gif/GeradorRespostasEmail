@@ -72,14 +72,27 @@ class Projeto:
             "erro": None,
         }
 
+    @staticmethod
+    def _copiar_anexos(pasta: Path, anexos: list) -> list[str]:
+        """Copia as imagens do e-mail do cliente (prints) para a pasta 'cliente' do projeto."""
+        nomes = []
+        for i, arq in enumerate(a for a in anexos if Path(a).is_file()):
+            destino = pasta / "cliente" / f"imagem_{i + 1:02d}{Path(arq).suffix.lower() or '.png'}"
+            destino.parent.mkdir(exist_ok=True)
+            shutil.copy2(arq, destino)
+            nomes.append(destino.relative_to(pasta).as_posix())
+        return nomes
+
     @classmethod
     def criar(cls, pasta_base: str, nome: str, video: str, cliente: str = "", **extras) -> "Projeto":
         """Resposta a partir de um arquivo de vídeo do computador (copiado para a pasta).
-        extras: mensagem_cliente, para, incluir_telas."""
+        extras: mensagem_cliente, para, incluir_telas, anexos_cliente (imagens do e-mail do cliente)."""
         pasta = cls._nova_pasta(pasta_base, nome)
         destino = pasta / "video" / Path(video).name
         shutil.copy2(video, destino)
+        anexos = extras.pop("anexos_cliente", None) or []
         dados = cls._dados(nome, cliente, **extras)
+        dados["anexos_cliente"] = cls._copiar_anexos(pasta, anexos)
         dados["video"] = str(destino.relative_to(pasta))
         dados["concluidas"] = ["importado"]
         p = cls(pasta, dados)
@@ -90,7 +103,9 @@ class Projeto:
     def criar_de_link(cls, pasta_base: str, nome: str, url: str, cliente: str = "", **extras) -> "Projeto":
         """Resposta a partir de um link da web. O download é feito pela etapa 'importado'."""
         pasta = cls._nova_pasta(pasta_base, nome)
+        anexos = extras.pop("anexos_cliente", None) or []
         dados = cls._dados(nome, cliente, **extras)
+        dados["anexos_cliente"] = cls._copiar_anexos(pasta, anexos)
         dados["origem_url"] = url.strip()
         p = cls(pasta, dados)
         p.salvar()
